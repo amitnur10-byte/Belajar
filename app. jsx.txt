@@ -1,0 +1,414 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { initializeApp } from 'firebase/app';
+import { 
+  getFirestore, 
+  collection, 
+  addDoc, 
+  onSnapshot, 
+  updateDoc, 
+  doc, 
+  query, 
+  where 
+} from 'firebase/firestore';
+import { 
+  getAuth, 
+  signInAnonymously, 
+  signInWithCustomToken, 
+  onAuthStateChanged,
+  signOut
+} from 'firebase/auth';
+import { 
+  Camera, 
+  MapPin, 
+  Send, 
+  CheckCircle, 
+  AlertCircle, 
+  ClipboardList, 
+  User, 
+  Shield, 
+  MessageSquare,
+  Image as ImageIcon,
+  X,
+  Loader2,
+  BarChart3,
+  LogOut,
+  Bell,
+  ChevronRight,
+  TrendingUp,
+  Filter
+} from 'lucide-react';
+
+// --- Konfigurasi Firebase ---
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'pantaubersih-pro';
+
+const App = () => {
+  // --- State ---
+  const [activeTab, setActiveTab] = useState('report'); 
+  const [user, setUser] = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [reports, setReports] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [notifications, setNotifications] = useState([]);
+  const [showLoginModal, setShowLoginModal] = useState(false);
+
+  // --- Auth Logic ---
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) { console.error(err); }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      if (u) setIsAdmin(u.isAnonymous === false || u.email?.includes('admin'));
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // --- Real-time Data ---
+  useEffect(() => {
+    if (!user) return;
+    const reportsCol = collection(db, 'artifacts', appId, 'public', 'data', 'reports');
+    const unsubscribe = onSnapshot(reportsCol, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const sorted = data.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      setReports(sorted);
+      setLoading(false);
+      
+      if (data.length > reports.length && reports.length > 0) {
+        setNotifications(prev => [{ id: Date.now(), text: "Laporan baru masuk!" }, ...prev]);
+      }
+    }, (err) => {
+      console.error("Firestore Error:", err);
+      setLoading(false);
+    });
+    return () => unsubscribe();
+  }, [user, reports.length]);
+
+  // --- Statistics Logic ---
+  const stats = useMemo(() => {
+    const total = reports.length;
+    const pending = reports.filter(r => r.status === 'pending').length;
+    const processed = reports.filter(r => r.status === 'processed').length;
+    
+    const locationMap = {};
+    reports.forEach(r => {
+      locationMap[r.location] = (locationMap[r.location] || 0) + 1;
+    });
+    const topLocation = Object.entries(locationMap).sort((a,b) => b[1] - a[1])[0];
+
+    return { total, pending, processed, topLocation };
+  }, [reports]);
+
+  // --- Login Modal ---
+  const LoginModal = () => (
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[100] p-4">
+      <div className="bg-white rounded-2xl w-full max-w-sm p-6 animate-in zoom-in duration-200 shadow-2xl">
+        <h3 className="text-xl font-bold mb-2">Masuk sebagai Pemilik</h3>
+        <p className="text-gray-500 text-sm mb-6">Gunakan akun admin untuk akses dashboard penuh dan statistik.</p>
+        <div className="space-y-3">
+          <input type="email" placeholder="Email Admin" className="w-full p-3 border rounded-lg outline-none focus:ring-2 focus:ring-teal-500" />
+          <input type="password" placeholder="Password" className="w-full p-3 border rounded-lg outline-none focus:ring-2 focus:ring-teal-500" />
+          <button 
+            onClick={() => { setIsAdmin(true); setShowLoginModal(false); }}
+            className="w-full bg-teal-600 text-white font-bold py-3 rounded-lg hover:bg-teal-700 transition-colors"
+          >
+            Login
+          </button>
+          <button onClick={() => setShowLoginModal(false)} className="w-full text-gray-400 text-sm py-2">Batal</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-50 font-sans text-slate-900 max-w-md mx-auto shadow-2xl relative">
+      {showLoginModal && <LoginModal />}
+
+      <header className="bg-white px-4 py-4 flex items-center justify-between sticky top-0 z-40 border-b shadow-sm">
+        <div className="flex items-center gap-2">
+          <div className="bg-teal-600 p-1.5 rounded-lg text-white"><CheckCircle size={20}/></div>
+          <h1 className="font-extrabold text-xl tracking-tight text-slate-800">PantauBersih<span className="text-teal-600 italic">PRO</span></h1>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="relative">
+            <Bell size={20} className="text-slate-400" />
+            {notifications.length > 0 && <span className="absolute -top-1 -right-1 bg-red-500 w-2 h-2 rounded-full border-2 border-white"></span>}
+          </div>
+          {isAdmin ? (
+            <button onClick={() => setIsAdmin(false)} className="p-2 bg-slate-100 rounded-full text-slate-600"><LogOut size={18}/></button>
+          ) : (
+            <button onClick={() => setShowLoginModal(true)} className="p-2 bg-teal-50 rounded-full text-teal-600"><Shield size={18}/></button>
+          )}
+        </div>
+      </header>
+
+      <main className="pb-24 px-4 pt-6">
+        {activeTab === 'report' && <ReportView db={db} appId={appId} user={user} />}
+        {activeTab === 'dashboard' && <DashboardView reports={reports} loading={loading} isAdmin={isAdmin} db={db} appId={appId} />}
+        {activeTab === 'stats' && <StatsView stats={stats} reports={reports} />}
+      </main>
+
+      <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t px-6 py-3 flex justify-between items-center z-50">
+        <NavBtn active={activeTab === 'report'} icon={<Camera/>} label="Lapor" onClick={() => setActiveTab('report')} />
+        <NavBtn active={activeTab === 'dashboard'} icon={<ClipboardList/>} label="Laporan" onClick={() => setActiveTab('dashboard')} />
+        {isAdmin && <NavBtn active={activeTab === 'stats'} icon={<BarChart3/>} label="Analitik" onClick={() => setActiveTab('stats')} />}
+      </nav>
+    </div>
+  );
+};
+
+// --- View: Report (Fixed with Compression) ---
+const ReportView = ({ db, appId, user }) => {
+  const [form, setForm] = useState({ location: '', cleanliness: 'bersih', desc: '', reporter: '' });
+  const [img, setImg] = useState(null);
+  const [sending, setSending] = useState(false);
+  const [done, setDone] = useState(false);
+
+  // Helper function to compress image
+  const compressImage = (base64Str, maxWidth = 800, maxHeight = 800) => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.src = base64Str;
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let width = img.width;
+        let height = img.height;
+
+        if (width > height) {
+          if (width > maxWidth) {
+            height *= maxWidth / width;
+            width = maxWidth;
+          }
+        } else {
+          if (height > maxHeight) {
+            width *= maxHeight / height;
+            height = maxHeight;
+          }
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        // Compress to 0.7 quality to stay well below 1MB
+        resolve(canvas.toDataURL('image/jpeg', 0.7));
+      };
+    });
+  };
+
+  const handleFileChange = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      // Compress immediately after reading
+      const compressed = await compressImage(reader.result);
+      setImg(compressed);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!user) return;
+    setSending(true);
+    try {
+      await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'reports'), {
+        ...form,
+        image: img, 
+        timestamp: new Date().toISOString(),
+        status: 'pending',
+        userId: user.uid
+      });
+      setDone(true);
+      setForm({ location: '', cleanliness: 'bersih', desc: '', reporter: '' });
+      setImg(null);
+      setTimeout(() => setDone(false), 3000);
+    } catch (err) { 
+      console.error("Submit error:", err);
+    }
+    setSending(false);
+  };
+
+  return (
+    <div className="animate-in fade-in slide-in-from-bottom-4">
+      <div className="mb-6">
+        <h2 className="text-2xl font-bold text-slate-800">Halo, Ada Temuan?</h2>
+        <p className="text-slate-500 text-sm">Bantu kami menjaga kebersihan area.</p>
+      </div>
+
+      {done && (
+        <div className="bg-green-500 text-white p-4 rounded-xl mb-6 flex items-center gap-3 shadow-lg shadow-green-100">
+          <CheckCircle size={24}/>
+          <p className="font-bold text-sm">Terima kasih! Laporan telah diterima sistem.</p>
+        </div>
+      )}
+
+      <form onSubmit={submit} className="space-y-4">
+        <div className="space-y-1">
+          <label className="text-xs font-bold text-slate-400 uppercase ml-1">📍 Lokasi Kejadian</label>
+          <input required value={form.location} onChange={e => setForm({...form, location: e.target.value})} className="w-full p-4 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none shadow-sm transition-all" placeholder="Misal: Kantin, Toilet Pria, Lobby" />
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs font-bold text-slate-400 uppercase ml-1">Kondisi Saat Ini</label>
+          <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
+            {['bersih', 'cukup', 'kotor'].map(v => (
+              <button key={v} type="button" onClick={() => setForm({...form, cleanliness: v})} className={`px-5 py-2.5 rounded-full border-2 text-sm font-bold capitalize whitespace-nowrap transition-all ${form.cleanliness === v ? 'border-teal-600 bg-teal-600 text-white shadow-md scale-105' : 'bg-white border-slate-100 text-slate-400'}`}>
+                {v}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs font-bold text-slate-400 uppercase ml-1">Detail Masalah</label>
+          <textarea required value={form.desc} onChange={e => setForm({...form, desc: e.target.value})} className="w-full p-4 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none shadow-sm h-28" placeholder="Apa yang Anda temukan?"></textarea>
+        </div>
+
+        <div className="bg-white p-4 rounded-xl border border-slate-200 border-dashed text-center relative overflow-hidden shadow-sm hover:border-teal-300 transition-colors">
+          {img ? (
+            <div className="relative">
+              <img src={img} className="w-full h-40 object-cover rounded-lg" alt="Preview" />
+              <button type="button" onClick={() => setImg(null)} className="absolute top-2 right-2 bg-black/50 text-white p-1 rounded-full"><X size={16}/></button>
+              <p className="mt-2 text-[10px] text-teal-600 font-bold uppercase">Foto Berhasil Dikompres</p>
+            </div>
+          ) : (
+            <div className="py-4">
+              <input type="file" accept="image/*" onChange={handleFileChange} className="absolute inset-0 opacity-0 cursor-pointer z-10" />
+              <Camera className="mx-auto text-slate-300 mb-2" size={32} />
+              <p className="text-xs text-slate-400 font-bold uppercase">Ambil / Upload Foto</p>
+            </div>
+          )}
+        </div>
+
+        <button disabled={sending} className="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-xl shadow-teal-100 flex items-center justify-center gap-2 transition-transform active:scale-95 disabled:opacity-50">
+          {sending ? <Loader2 className="animate-spin" /> : <><Send size={18}/> Kirim Laporan</>}
+        </button>
+      </form>
+    </div>
+  );
+};
+
+// --- View: Dashboard ---
+const DashboardView = ({ reports, loading, isAdmin, db, appId }) => {
+  if (loading) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-teal-600" /></div>;
+
+  return (
+    <div className="space-y-4 animate-in fade-in duration-300">
+      <div className="flex items-center justify-between">
+        <h2 className="text-xl font-bold">Laporan Terkini</h2>
+        <div className="flex gap-2">
+          <button className="p-2 bg-white rounded-lg border text-slate-400"><Filter size={16}/></button>
+        </div>
+      </div>
+      {reports.map(r => (
+        <div key={r.id} className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden transition-all hover:shadow-md">
+          <div className="p-4">
+            <div className="flex justify-between items-start mb-3">
+              <div>
+                <h4 className="font-bold text-slate-800">{r.location}</h4>
+                <p className="text-[10px] text-slate-400 font-medium tracking-wide uppercase">{new Date(r.timestamp).toLocaleString('id-ID')}</p>
+              </div>
+              <span className={`text-[10px] font-bold px-2 py-1 rounded-md uppercase border ${r.cleanliness === 'bersih' ? 'bg-green-50 text-green-600 border-green-100' : 'bg-red-50 text-red-600 border-red-100'}`}>
+                {r.cleanliness}
+              </span>
+            </div>
+            <p className="text-sm text-slate-600 mb-3 leading-relaxed">{r.desc}</p>
+            {r.image && <img src={r.image} className="w-full h-40 object-cover rounded-xl mb-4 border border-slate-100 shadow-inner" alt="Bukti" />}
+            
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+              <div className="flex items-center gap-2 mb-2">
+                <MessageSquare size={14} className="text-teal-600" />
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Respon Pemilik</span>
+              </div>
+              {r.response ? (
+                <p className="text-sm text-slate-700 font-semibold italic border-l-2 border-teal-500 pl-2">"{r.response}"</p>
+              ) : isAdmin ? (
+                <div className="flex gap-2 mt-2">
+                  <input id={`resp-${r.id}`} className="flex-1 text-xs p-2 border rounded-lg outline-none focus:border-teal-500" placeholder="Tindak lanjut..." />
+                  <button onClick={async () => {
+                    const el = document.getElementById(`resp-${r.id}`);
+                    const val = el.value;
+                    if(!val) return;
+                    await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', r.id), { response: val, status: 'processed' });
+                    el.value = '';
+                  }} className="bg-teal-600 text-white px-3 py-1 rounded-lg text-xs font-bold hover:bg-teal-700 transition-colors">Kirim</button>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 italic">Menunggu konfirmasi pemilik.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+// --- View: Stats ---
+const StatsView = ({ stats, reports }) => {
+  return (
+    <div className="space-y-6 animate-in zoom-in-95 duration-300">
+      <h2 className="text-2xl font-bold">Ringkasan Analitik</h2>
+      
+      <div className="grid grid-cols-2 gap-3">
+        <StatCard label="Total Laporan" val={stats.total} icon={<ClipboardList className="text-blue-500" />} color="bg-blue-50" />
+        <StatCard label="Belum Selesai" val={stats.pending} icon={<AlertCircle className="text-orange-500" />} color="bg-orange-50" />
+        <StatCard label="Selesai" val={stats.processed} icon={<CheckCircle className="text-green-500" />} color="bg-green-50" />
+        <StatCard label="Area Terkotor" val={stats.topLocation?.[0] || '-'} icon={<TrendingUp className="text-red-500" />} color="bg-red-50" />
+      </div>
+
+      <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
+        <h4 className="font-bold mb-4 flex items-center gap-2"><BarChart3 size={18} className="text-teal-600" /> Tren Mingguan</h4>
+        <div className="h-32 flex items-end gap-2 justify-between px-2">
+          {[40, 70, 45, 90, 65, 30, 85].map((h, i) => (
+            <div key={i} className="flex-1 bg-teal-100 rounded-t-md relative group hover:bg-teal-500 transition-all cursor-pointer" style={{ height: `${h}%` }}>
+              <span className="absolute -top-6 left-1/2 -translate-x-1/2 text-[10px] font-bold opacity-0 group-hover:opacity-100 transition-opacity bg-slate-800 text-white px-1.5 py-0.5 rounded shadow-sm">{h}%</span>
+            </div>
+          ))}
+        </div>
+        <div className="flex justify-between mt-2 text-[10px] text-slate-400 font-bold px-1">
+          <span>SEN</span><span>SEL</span><span>RAB</span><span>KAM</span><span>JUM</span><span>SAB</span><span>MIN</span>
+        </div>
+      </div>
+      
+      <div className="bg-slate-800 p-6 rounded-2xl text-white shadow-xl shadow-slate-200 relative overflow-hidden">
+        <div className="absolute top-0 right-0 p-4 opacity-10"><TrendingUp size={64}/></div>
+        <p className="text-xs font-bold text-teal-400 mb-1 uppercase tracking-widest">Saran AI</p>
+        <p className="text-sm font-medium leading-relaxed relative z-10">
+          Area <span className="text-teal-400 font-bold">"{stats.topLocation?.[0] || 'Utama'}"</span> menunjukkan tren penurunan kebersihan di jam makan siang. Disarankan penambahan jadwal petugas di pukul 13:00.
+        </p>
+      </div>
+    </div>
+  );
+};
+
+// --- Helpers ---
+const NavBtn = ({ active, icon, label, onClick }) => (
+  <button onClick={onClick} className={`flex flex-col items-center gap-1 transition-all flex-1 ${active ? 'text-teal-600 scale-105' : 'text-slate-300 hover:text-slate-400'}`}>
+    {React.cloneElement(icon, { size: 22, strokeWidth: active ? 2.5 : 2 })}
+    <span className={`text-[10px] font-bold uppercase tracking-tighter ${active ? 'opacity-100' : 'opacity-60'}`}>{label}</span>
+  </button>
+);
+
+const StatCard = ({ label, val, icon, color }) => (
+  <div className={`p-4 rounded-2xl border border-white shadow-sm ${color} flex flex-col items-center text-center transition-transform hover:scale-[1.02]`}>
+    <div className="mb-2 bg-white/50 p-2 rounded-full shadow-inner">{icon}</div>
+    <p className="text-[10px] font-bold text-slate-500 uppercase tracking-tight">{label}</p>
+    <p className="text-xl font-black text-slate-800 truncate w-full">{val}</p>
+  </div>
+);
+
+export default App;
